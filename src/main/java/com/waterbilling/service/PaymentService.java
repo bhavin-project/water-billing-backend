@@ -15,7 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -56,10 +58,10 @@ public class PaymentService {
         return payment;
     }
 
-    private String generateReceiptNumber() {
+       private String generateReceiptNumber() {
         String prefix = "RCP-" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
-        Integer maxNum = paymentRepository.findMaxReceiptNumber(prefix);
-        int nextNum = (maxNum != null ? maxNum : 0) + 1;
+        Long maxNum = paymentRepository.findMaxReceiptNumber(prefix + "%");
+        long nextNum = (maxNum == null ? 0L : maxNum) + 1L;
         return prefix + String.format("%04d", nextNum);
     }
 
@@ -136,5 +138,55 @@ public class PaymentService {
                 .remarks(p.getRemarks())
                 .balanceAfterPayment(bill.getBalanceAmount())
                 .build();
+    }
+
+     @Transactional
+    public Payment savePayment(Payment payment, Long billId) {
+        return saveBulkPayments(List.of(Map.entry(payment, billId))).get(0);
+    }
+
+    @Transactional
+    public List<Payment> saveBulkPayments(List<Map.Entry<Payment, Long>> paymentRequests) {
+        if (paymentRequests.isEmpty()) return new ArrayList<>();
+
+        String yearMonth = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
+        String prefix = "RCP-" + yearMonth; // e.g., "RCP-202610"
+
+        // Fetch max sequence for this month
+        Long currentMax = paymentRepository.findMaxReceiptNumber(prefix);
+        long sequence = (currentMax == null) ? 0 : currentMax;
+
+        List<Payment> savedPayments = new ArrayList<>();
+
+        for (Map.Entry<Payment, Long> request : paymentRequests) {
+            Payment payment = request.getKey();
+            Bill bill = billRepository.findById(request.getValue())
+                    .orElseThrow(() -> new RuntimeException("Bill not found with ID: " + request.getValue()));
+
+            sequence++;
+            String receiptNumber = prefix + String.format("%04d", sequence); // e.g., RCP-2026100006
+
+            payment.setReceiptNumber(receiptNumber);
+            payment.setBill(bill);
+
+            if (payment.getPaymentDate() == null) {
+                payment.setPaymentDate(LocalDate.now());
+            }
+
+            Payment saved = paymentRepository.save(payment);
+
+            // Update total paid on Bill
+            BigDecimal existingPaid = bill.getAmountPaid() != null ? bill.getAmountPaid() : BigDecimal.ZERO;
+            BigDecimal payAmount = saved.getAmountPaid() != null ? saved.getAmountPaid() : BigDecimal.ZERO;
+            bill.setAmountPaid(existingPaid.add(payAmount));
+            billRepository.save(bill);
+
+            savedPayments.add(saved);
+        }
+        return savedPayments;
+    }
+
+    public List<Payment> getPaymentsByBillId(Long billId) {
+        return paymentRepository.findByBillId(billId);
     }
 }

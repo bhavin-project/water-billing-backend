@@ -23,9 +23,9 @@ public class BillService {
     private final BillRepository billRepository;
     private final MeterReadingRepository meterReadingRepository;
     private final QuarterRepository quarterRepository;
-    private final UnitRepository unitRepository;
     private final RateConfigService rateConfigService;
 
+    // ===== GENERATE BILLS (Creates new bills if not present) =====
     @Transactional
     public List<Bill> generateBillsForQuarter(Long quarterId) {
         Quarter quarter = quarterRepository.findById(quarterId)
@@ -33,72 +33,107 @@ public class BillService {
 
         List<MeterReading> readings = meterReadingRepository.findByQuarterId(quarterId);
         if (readings.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "No meter readings found for this quarter. Please enter readings first.");
+            throw new IllegalArgumentException("No meter readings found. Please enter readings first.");
         }
 
         BigDecimal ratePerUnit = rateConfigService.getRateForDate(quarter.getStartDate());
         List<Bill> bills = new ArrayList<>();
-        int newBillCount = 0;
 
         for (MeterReading reading : readings) {
-            // Skip if bill already generated for this unit+quarter
-            Optional<Bill> existingBill = billRepository.findByUnitIdAndQuarterId(
+            Optional<Bill> existingOpt = billRepository.findByUnitIdAndQuarterId(
                     reading.getUnit().getId(), quarterId);
-            if (existingBill.isPresent()) {
-                bills.add(existingBill.get());
-                continue;
+
+            if (existingOpt.isPresent()) {
+                bills.add(existingOpt.get());
+            } else {
+                bills.add(createOrUpdateBill(existingOpt.orElse(new Bill()), reading, quarter, ratePerUnit));
             }
+        }
+        return bills;
+    }
 
-            BigDecimal totalAmount = ratePerUnit.multiply(
-                    BigDecimal.valueOf(reading.getUnitsConsumed()));
+    // ===== REGENERATE BILLS (In-place update without delete/foreign-key conflicts) =====
+    @Transactional
+    public List<Bill> regenerateBillsForQuarter(Long quarterId) {
+        Quarter quarter = quarterRepository.findById(quarterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Quarter not found"));
 
-            // Calculate carry forward balance from previous unpaid bills
-            BigDecimal previousBalance = calculatePreviousBalance(
-                    reading.getUnit().getId(), quarterId);
-
-            BigDecimal netAmount = totalAmount.add(previousBalance);
-
-            Bill bill = new Bill();
-            bill.setBillNumber(generateBillNumber(quarter, reading.getUnit()));
-            bill.setUnit(reading.getUnit());
-            bill.setQuarter(quarter);
-            bill.setMeterReading(reading);
-            bill.setUnitsConsumed(reading.getUnitsConsumed());
-            bill.setRatePerUnit(ratePerUnit);
-            bill.setTotalAmount(totalAmount);
-            bill.setPreviousBalance(previousBalance);
-            bill.setNetAmount(netAmount);
-            bill.setAmountPaid(BigDecimal.ZERO);
-            bill.setBalanceAmount(netAmount);
-            bill.setStatus(BillStatus.GENERATED);
-            bill.setBillDate(LocalDate.now());
-            bill.setDueDate(LocalDate.now().plusDays(30));
-
-            bills.add(billRepository.save(bill));
-
-            // Lock the meter reading so it can't be modified
-            reading.setLocked(true);
-            meterReadingRepository.save(reading);
-
-            newBillCount++;
+        List<MeterReading> readings = meterReadingRepository.findByQuarterId(quarterId);
+        if (readings.isEmpty()) {
+            throw new IllegalArgumentException("No meter readings found to regenerate bills.");
         }
 
-        return bills;
+        BigDecimal ratePerUnit = rateConfigService.getRateForDate(quarter.getStartDate());
+        List<Bill> updatedBills = new ArrayList<>();
+
+        for (MeterReading reading : readings) {
+            Optional<Bill> existingOpt = billRepository.findByUnitIdAndQuarterId(
+                    reading.getUnit().getId(), quarterId);
+
+            Bill bill = existingOpt.orElse(new Bill());
+            updatedBills.add(createOrUpdateBill(bill, reading, quarter, ratePerUnit));
+        }
+
+        return updatedBills;
+    }
+
+    private Bill createOrUpdateBill(Bill bill, MeterReading reading, Quarter quarter, BigDecimal ratePerUnit) {
+        BigDecimal totalAmount = ratePerUnit.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
+
+        // Use custom previousPending if user edited it, otherwise calculate from previous quarters
+        BigDecimal previousBalance = (reading.getPreviousPending() != null)
+                ? reading.getPreviousPending()
+                : calculatePreviousBalance(reading.getUnit().getId(), quarter.getId());
+
+        BigDecimal netAmount = totalAmount.add(previousBalance);
+        BigDecimal amountPaid = (bill.getAmountPaid() != null) ? bill.getAmountPaid() : BigDecimal.ZERO;
+        BigDecimal balanceAmount = netAmount.subtract(amountPaid);
+
+        if (bill.getId() == null) {
+            bill.setBillNumber("BILL-" + quarter.getYear() + "Q" + quarter.getQuarterNumber()
+                    + "-" + reading.getUnit().getUnitNumber());
+            bill.setUnit(reading.getUnit());
+            bill.setQuarter(quarter);
+            bill.setBillDate(LocalDate.now());
+            bill.setDueDate(LocalDate.now().plusDays(30));
+        }
+
+        bill.setMeterReading(reading);
+        bill.setUnitsConsumed(reading.getUnitsConsumed());
+        bill.setRatePerUnit(ratePerUnit);
+        bill.setTotalAmount(totalAmount);
+        bill.setPreviousBalance(previousBalance);
+        bill.setNetAmount(netAmount);
+        bill.setAmountPaid(amountPaid);
+        bill.setBalanceAmount(balanceAmount);
+
+        // Calculate Status based on payment
+        if (amountPaid.compareTo(BigDecimal.ZERO) == 0) {
+            bill.setStatus(BillStatus.GENERATED);
+        } else if (amountPaid.compareTo(netAmount) >= 0) {
+            bill.setStatus(amountPaid.compareTo(netAmount) > 0 ? BillStatus.OVERPAID : BillStatus.PAID);
+        } else {
+            bill.setStatus(BillStatus.PARTIALLY_PAID);
+        }
+
+        Bill savedBill = billRepository.save(bill);
+
+        // Lock meter reading
+        reading.setLocked(true);
+        meterReadingRepository.save(reading);
+
+        return savedBill;
     }
 
     private BigDecimal calculatePreviousBalance(Long unitId, Long currentQuarterId) {
         List<Bill> unpaidBills = billRepository.findUnpaidBillsByUnitId(unitId);
+        if (unpaidBills == null || unpaidBills.isEmpty()) return BigDecimal.ZERO;
+
         return unpaidBills.stream()
-                .filter(b -> !b.getQuarter().getId().equals(currentQuarterId))
-                .map(Bill::getBalanceAmount)
+                .filter(b -> b.getQuarter() != null && !b.getQuarter().getId().equals(currentQuarterId))
+                .map(b -> b.getBalanceAmount() != null ? b.getBalanceAmount() : BigDecimal.ZERO)
                 .filter(bal -> bal.compareTo(BigDecimal.ZERO) > 0)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    private String generateBillNumber(Quarter quarter, Unit unit) {
-        return "BILL-" + quarter.getYear() + "Q" + quarter.getQuarterNumber()
-                + "-" + unit.getUnitNumber();
     }
 
     public List<BillDTO> getBillsByQuarter(Long quarterId) {

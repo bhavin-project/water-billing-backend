@@ -13,12 +13,29 @@ public class MeterReadingDTO {
     private String ownerName;
     private Long quarterId;
     private String quarterLabel;
-    private Double previousReading;    // auto-fetched
-    private Double currentReading;     // manually entered
-    private Double unitsConsumed;      // auto-calculated
-    private BigDecimal ratePerUnit;    // auto-fetched
-    private BigDecimal estimatedAmount;// auto-calculated
+
+    // Readings
+    private Double previousReading;
+    private Double currentReading;
+    private Double unitsConsumed;
+
+    // Rate & Current Bill
+    private BigDecimal ratePerUnit;
+    private BigDecimal estimatedBill;       // units × rate
+
+    // Previous Pending from earlier quarters
+    private BigDecimal previousPending;     // carry forward unpaid
+
+    // Current quarter bill info (if bill already generated)
+    private Long billId;
+    private String billNumber;
+    private BigDecimal netAmountDue;        // estimatedBill + previousPending
+    private BigDecimal amountPaid;          // paid so far this quarter
+    private BigDecimal balance;             // netAmountDue - amountPaid (+ve=due, -ve=credit)
+    private String billStatus;
+
+    // Reading status
     private LocalDate readingDate;
     private boolean locked;
-    private boolean hasReading;        // whether reading exists for this quarter
+    private boolean hasReading;
 }

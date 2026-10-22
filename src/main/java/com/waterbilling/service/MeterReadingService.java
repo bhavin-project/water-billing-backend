@@ -21,8 +21,9 @@ public class MeterReadingService {
     private final UnitRepository unitRepository;
     private final QuarterRepository quarterRepository;
     private final RateConfigService rateConfigService;
+    private final BillRepository billRepository;
 
-    // ========== Quarter Management ==========
+    private static final Double INITIAL_METER_READING = 100.0;
 
     public Quarter getOrCreateQuarter(Integer year, Integer quarterNumber) {
         return quarterRepository.findByYearAndQuarterNumber(year, quarterNumber)
@@ -30,12 +31,10 @@ public class MeterReadingService {
                     Quarter q = new Quarter();
                     q.setYear(year);
                     q.setQuarterNumber(quarterNumber);
-
                     int startMonth = (quarterNumber - 1) * 3 + 1;
                     int endMonth = startMonth + 2;
                     q.setStartDate(LocalDate.of(year, startMonth, 1));
                     q.setEndDate(LocalDate.of(year, endMonth, 1).plusMonths(1).minusDays(1));
-
                     String[] qLabels = {"Jan-Mar", "Apr-Jun", "Jul-Sep", "Oct-Dec"};
                     q.setLabel("Q" + quarterNumber + "-" + year + " (" + qLabels[quarterNumber - 1] + ")");
                     q.setClosed(false);
@@ -47,28 +46,28 @@ public class MeterReadingService {
         return quarterRepository.findAllByOrderByYearDescQuarterNumberDesc();
     }
 
-    // ========== Get Reading Form Data (Auto-populate previous readings) ==========
-
     public ReadingFormDataDTO getReadingFormData(Long quarterId, Long blockId) {
         Quarter quarter = quarterRepository.findById(quarterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Quarter not found"));
 
         BigDecimal currentRate = rateConfigService.getRateForDate(quarter.getStartDate());
 
-        // Get units based on block filter
-        List<Unit> units;
-        if (blockId != null && blockId > 0) {
-            units = unitRepository.findByBlockIdAndActiveTrue(blockId);
-        } else {
-            units = unitRepository.findAllActiveWithBlock();
-        }
+        List<Unit> units = (blockId != null && blockId > 0)
+                ? unitRepository.findByBlockIdAndActiveTrue(blockId)
+                : unitRepository.findAllActiveWithBlock();
 
-        // Get existing readings for this quarter
         Map<Long, MeterReading> existingReadingsMap = meterReadingRepository
                 .findByQuarterId(quarterId).stream()
                 .collect(Collectors.toMap(mr -> mr.getUnit().getId(), mr -> mr));
 
+        Map<Long, Bill> existingBillsMap = billRepository.findByQuarterId(quarterId).stream()
+                .collect(Collectors.toMap(b -> b.getUnit().getId(), b -> b));
+
         List<MeterReadingDTO> readingDTOs = new ArrayList<>();
+        BigDecimal sumPreviousPending = BigDecimal.ZERO;
+        BigDecimal sumEstimatedBill = BigDecimal.ZERO;
+        BigDecimal sumPaid = BigDecimal.ZERO;
+        BigDecimal sumBalance = BigDecimal.ZERO;
 
         for (Unit unit : units) {
             MeterReadingDTO dto = new MeterReadingDTO();
@@ -81,36 +80,66 @@ public class MeterReadingService {
             dto.setRatePerUnit(currentRate);
 
             MeterReading existing = existingReadingsMap.get(unit.getId());
+            Bill existingBill = existingBillsMap.get(unit.getId());
+
+            // 1. Fetch previous pending
+            BigDecimal previousPending;
+            if (existing != null && existing.getPreviousPending() != null) {
+                previousPending = existing.getPreviousPending();
+            } else {
+                previousPending = calculatePreviousPending(unit.getId(), quarterId);
+            }
+            dto.setPreviousPending(previousPending);
+            sumPreviousPending = sumPreviousPending.add(previousPending);
 
             if (existing != null) {
-                // Reading already exists for this quarter
                 dto.setId(existing.getId());
                 dto.setPreviousReading(existing.getPreviousReading());
                 dto.setCurrentReading(existing.getCurrentReading());
                 dto.setUnitsConsumed(existing.getUnitsConsumed());
-                dto.setEstimatedAmount(currentRate.multiply(BigDecimal.valueOf(existing.getUnitsConsumed())));
                 dto.setReadingDate(existing.getReadingDate());
                 dto.setLocked(existing.isLocked());
                 dto.setHasReading(true);
+
+                BigDecimal estimated = currentRate.multiply(BigDecimal.valueOf(existing.getUnitsConsumed()));
+                dto.setEstimatedBill(estimated);
+                sumEstimatedBill = sumEstimatedBill.add(estimated);
             } else {
-                // No reading yet — auto-fetch previous reading
-                Double previousReading = getLastCurrentReading(unit.getId());
-                dto.setPreviousReading(previousReading);
-                dto.setCurrentReading(previousReading); // default to same as previous
+                Double prevReading = getLastCurrentReading(unit.getId());
+                dto.setPreviousReading(prevReading);
+                dto.setCurrentReading(prevReading);
                 dto.setUnitsConsumed(0.0);
-                dto.setEstimatedAmount(BigDecimal.ZERO);
+                dto.setEstimatedBill(BigDecimal.ZERO);
                 dto.setLocked(false);
                 dto.setHasReading(false);
+            }
+
+            if (existingBill != null) {
+                dto.setBillId(existingBill.getId());
+                dto.setBillNumber(existingBill.getBillNumber());
+                dto.setNetAmountDue(existingBill.getNetAmount());
+                dto.setAmountPaid(existingBill.getAmountPaid());
+                dto.setBalance(existingBill.getBalanceAmount());
+                dto.setBillStatus(existingBill.getStatus().name());
+                sumPaid = sumPaid.add(existingBill.getAmountPaid());
+                sumBalance = sumBalance.add(existingBill.getBalanceAmount());
+            } else {
+                BigDecimal netDue = dto.getEstimatedBill().add(previousPending);
+                dto.setNetAmountDue(netDue);
+                dto.setAmountPaid(BigDecimal.ZERO);
+                dto.setBalance(netDue);
+                dto.setBillStatus("NOT_GENERATED");
+                sumBalance = sumBalance.add(netDue);
             }
 
             readingDTOs.add(dto);
         }
 
-        // Sort by block name then unit number
         readingDTOs.sort(Comparator.comparing(MeterReadingDTO::getBlockName)
                 .thenComparing(MeterReadingDTO::getUnitNumber));
 
         int entered = (int) readingDTOs.stream().filter(MeterReadingDTO::isHasReading).count();
+        int locked = (int) readingDTOs.stream().filter(MeterReadingDTO::isLocked).count();
 
         return ReadingFormDataDTO.builder()
                 .quarterId(quarterId)
@@ -120,18 +149,32 @@ public class MeterReadingService {
                 .totalUnits(readingDTOs.size())
                 .readingsEntered(entered)
                 .readingsPending(readingDTOs.size() - entered)
+                .lockedCount(locked)
+                .unlockedCount(entered - locked)
+                .totalPreviousPending(sumPreviousPending)
+                .totalEstimatedBill(sumEstimatedBill)
+                .totalPaid(sumPaid)
+                .totalBalance(sumBalance)
+                .billsGenerated(!existingBillsMap.isEmpty())
                 .build();
     }
 
-    // ========== Get last current reading for a unit (becomes next previous reading) ==========
+    private BigDecimal calculatePreviousPending(Long unitId, Long currentQuarterId) {
+        List<Bill> allBills = billRepository.findByUnitIdWithDetails(unitId);
+        if (allBills == null || allBills.isEmpty()) return BigDecimal.ZERO;
+
+        return allBills.stream()
+                .filter(b -> b.getQuarter() != null && !b.getQuarter().getId().equals(currentQuarterId))
+                .map(b -> b.getBalanceAmount() != null ? b.getBalanceAmount() : BigDecimal.ZERO)
+                .filter(bal -> bal.compareTo(BigDecimal.ZERO) > 0)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
 
     public Double getLastCurrentReading(Long unitId) {
         return meterReadingRepository.findLatestByUnitId(unitId)
                 .map(MeterReading::getCurrentReading)
-                .orElse(0.0);
+                .orElse(INITIAL_METER_READING);
     }
-
-    // ========== Save Single Reading ==========
 
     @Transactional
     public MeterReadingDTO saveSingleReading(ReadingEntryDTO dto) {
@@ -141,108 +184,159 @@ public class MeterReadingService {
         Quarter quarter = quarterRepository.findById(dto.getQuarterId())
                 .orElseThrow(() -> new ResourceNotFoundException("Quarter not found: " + dto.getQuarterId()));
 
-        // Auto-fetch previous reading
-        Double previousReading = getLastCurrentReadingBeforeQuarter(unit.getId(), quarter);
+        Optional<MeterReading> existingOpt = meterReadingRepository
+                .findByUnitIdAndQuarterId(unit.getId(), quarter.getId());
 
-        if (dto.getCurrentReading() < previousReading) {
+        Double previousReading;
+        if (existingOpt.isPresent()) {
+            previousReading = existingOpt.get().getPreviousReading();
+        } else {
+            previousReading = getLastCurrentReadingBeforeQuarter(unit.getId(), quarter);
+        }
+
+        Double currentReading = dto.getCurrentReading() != null ? dto.getCurrentReading() : previousReading;
+
+        if (currentReading < previousReading) {
             throw new IllegalArgumentException(
-                    "Current reading (" + dto.getCurrentReading() +
+                    "Current reading (" + currentReading +
                     ") cannot be less than previous reading (" + previousReading +
                     ") for unit " + unit.getUnitNumber());
         }
 
-        // Check if reading already exists
-        Optional<MeterReading> existingOpt = meterReadingRepository
-                .findByUnitIdAndQuarterId(unit.getId(), quarter.getId());
-
         MeterReading reading;
         if (existingOpt.isPresent()) {
             reading = existingOpt.get();
-            if (reading.isLocked()) {
-                throw new IllegalArgumentException(
-                        "Reading for " + unit.getUnitNumber() + " is locked (bill already generated)");
-            }
-            reading.setCurrentReading(dto.getCurrentReading());
             reading.setPreviousReading(previousReading);
+            reading.setCurrentReading(currentReading);
+            if (dto.getPreviousPending() != null) {
+                reading.setPreviousPending(dto.getPreviousPending());
+            }
         } else {
             reading = new MeterReading();
             reading.setUnit(unit);
             reading.setQuarter(quarter);
             reading.setPreviousReading(previousReading);
-            reading.setCurrentReading(dto.getCurrentReading());
+            reading.setCurrentReading(currentReading);
+            reading.setPreviousPending(dto.getPreviousPending() != null ? dto.getPreviousPending() : BigDecimal.ZERO);
             reading.setReadingDate(LocalDate.now());
         }
 
         reading.calculateUnits();
+        reading.setLocked(true);
         reading = meterReadingRepository.save(reading);
 
         BigDecimal rate = rateConfigService.getRateForDate(quarter.getStartDate());
-
-        return MeterReadingDTO.builder()
-                .id(reading.getId())
-                .unitId(unit.getId())
-                .unitNumber(unit.getUnitNumber())
-                .blockName(unit.getBlock().getBlockName())
-                .ownerName(unit.getOwnerName())
-                .quarterId(quarter.getId())
-                .quarterLabel(quarter.getLabel())
-                .previousReading(reading.getPreviousReading())
-                .currentReading(reading.getCurrentReading())
-                .unitsConsumed(reading.getUnitsConsumed())
-                .ratePerUnit(rate)
-                .estimatedAmount(rate.multiply(BigDecimal.valueOf(reading.getUnitsConsumed())))
-                .readingDate(reading.getReadingDate())
-                .hasReading(true)
-                .locked(reading.isLocked())
-                .build();
+        return buildFullDTO(reading, rate, quarter.getId());
     }
-
-    // ========== Save Bulk Readings ==========
 
     @Transactional
     public List<MeterReadingDTO> saveBulkReadings(BulkReadingEntryDTO dto) {
-        List<MeterReadingDTO> savedReadings = new ArrayList<>();
+        List<MeterReadingDTO> saved = new ArrayList<>();
         List<String> errors = new ArrayList<>();
 
         for (ReadingEntryDTO entry : dto.getReadings()) {
             entry.setQuarterId(dto.getQuarterId());
             try {
-                savedReadings.add(saveSingleReading(entry));
+                saved.add(saveSingleReading(entry));
             } catch (Exception e) {
                 errors.add("Unit " + entry.getUnitId() + ": " + e.getMessage());
             }
         }
 
-        if (!errors.isEmpty() && savedReadings.isEmpty()) {
+        if (!errors.isEmpty() && saved.isEmpty()) {
             throw new IllegalArgumentException("All readings failed: " + String.join("; ", errors));
         }
-
-        return savedReadings;
+        return saved;
     }
 
-    // ========== Get previous reading considering quarter order ==========
+    @Transactional
+    public MeterReadingDTO unlockReading(Long readingId) {
+        MeterReading reading = meterReadingRepository.findById(readingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Reading not found with ID: " + readingId));
+
+        reading.setLocked(false);
+        reading = meterReadingRepository.save(reading);
+
+        BigDecimal rate = rateConfigService.getRateForDate(
+                reading.getQuarter() != null ? reading.getQuarter().getStartDate() : LocalDate.now()
+        );
+        return buildFullDTO(reading, rate, reading.getQuarter().getId());
+    }
+
+    @Transactional
+    public MeterReadingDTO lockReading(Long readingId) {
+        MeterReading reading = meterReadingRepository.findById(readingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Reading not found with ID: " + readingId));
+
+        reading.setLocked(true);
+        reading = meterReadingRepository.save(reading);
+
+        BigDecimal rate = rateConfigService.getRateForDate(
+                reading.getQuarter() != null ? reading.getQuarter().getStartDate() : LocalDate.now()
+        );
+        return buildFullDTO(reading, rate, reading.getQuarter().getId());
+    }
 
     private Double getLastCurrentReadingBeforeQuarter(Long unitId, Quarter currentQuarter) {
-        // Get the most recent reading for this unit
-        // (could be from any previous quarter)
         return meterReadingRepository.findLatestByUnitId(unitId)
                 .map(mr -> {
-                    // If the latest reading IS for the current quarter, we need the one before that
                     if (mr.getQuarter().getId().equals(currentQuarter.getId())) {
-                        // Find the reading before this one
                         List<MeterReading> allReadings = meterReadingRepository
                                 .findByUnitIdOrderByQuarterDesc(unitId);
                         if (allReadings.size() > 1) {
                             return allReadings.get(1).getCurrentReading();
                         }
-                        return mr.getPreviousReading(); // use its own previous
+                        return mr.getPreviousReading();
                     }
                     return mr.getCurrentReading();
                 })
-                .orElse(0.0);
+                .orElse(INITIAL_METER_READING);
     }
 
-    // ========== View readings by quarter ==========
+    private MeterReadingDTO buildFullDTO(MeterReading reading, BigDecimal rate, Long quarterId) {
+        BigDecimal estimated = rate.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
+        BigDecimal previousPending = reading.getPreviousPending() != null
+                ? reading.getPreviousPending()
+                : calculatePreviousPending(reading.getUnit().getId(), quarterId);
+        BigDecimal netDue = estimated.add(previousPending);
+
+        MeterReadingDTO dto = MeterReadingDTO.builder()
+                .id(reading.getId())
+                .unitId(reading.getUnit().getId())
+                .unitNumber(reading.getUnit().getUnitNumber())
+                .blockName(reading.getUnit().getBlock().getBlockName())
+                .ownerName(reading.getUnit().getOwnerName())
+                .quarterId(quarterId)
+                .quarterLabel(reading.getQuarter().getLabel())
+                .previousReading(reading.getPreviousReading())
+                .currentReading(reading.getCurrentReading())
+                .unitsConsumed(reading.getUnitsConsumed())
+                .ratePerUnit(rate)
+                .estimatedBill(estimated)
+                .previousPending(previousPending)
+                .netAmountDue(netDue)
+                .amountPaid(BigDecimal.ZERO)
+                .balance(netDue)
+                .billStatus("NOT_GENERATED")
+                .readingDate(reading.getReadingDate())
+                .locked(reading.isLocked())
+                .hasReading(true)
+                .build();
+
+        Optional<Bill> billOpt = billRepository.findByUnitIdAndQuarterId(
+                reading.getUnit().getId(), quarterId);
+        if (billOpt.isPresent()) {
+            Bill bill = billOpt.get();
+            dto.setBillId(bill.getId());
+            dto.setBillNumber(bill.getBillNumber());
+            dto.setNetAmountDue(bill.getNetAmount());
+            dto.setAmountPaid(bill.getAmountPaid());
+            dto.setBalance(bill.getBalanceAmount());
+            dto.setBillStatus(bill.getStatus().name());
+        }
+
+        return dto;
+    }
 
     public List<MeterReadingDTO> getReadingsByQuarter(Long quarterId) {
         BigDecimal rate = BigDecimal.ZERO;
@@ -250,53 +344,17 @@ public class MeterReadingService {
         if (qOpt.isPresent()) {
             rate = rateConfigService.getRateForDate(qOpt.get().getStartDate());
         }
-
         BigDecimal finalRate = rate;
+        Long qId = quarterId;
         return meterReadingRepository.findByQuarterIdWithUnit(quarterId).stream()
-                .map(mr -> toDTO(mr, finalRate)).toList();
+                .map(mr -> buildFullDTO(mr, finalRate, qId)).toList();
     }
-
-    public List<MeterReadingDTO> getReadingsByQuarterAndBlock(Long quarterId, Long blockId) {
-        BigDecimal rate = BigDecimal.ZERO;
-        Optional<Quarter> qOpt = quarterRepository.findById(quarterId);
-        if (qOpt.isPresent()) {
-            rate = rateConfigService.getRateForDate(qOpt.get().getStartDate());
-        }
-
-        BigDecimal finalRate = rate;
-        return meterReadingRepository.findByQuarterIdAndBlockId(quarterId, blockId).stream()
-                .map(mr -> toDTO(mr, finalRate)).toList();
-    }
-
-    // ========== View readings by unit (history) ==========
 
     public List<MeterReadingDTO> getReadingsByUnit(Long unitId) {
         return meterReadingRepository.findByUnitIdOrderByQuarterDesc(unitId).stream()
                 .map(mr -> {
                     BigDecimal rate = rateConfigService.getRateForDate(mr.getQuarter().getStartDate());
-                    return toDTO(mr, rate);
+                    return buildFullDTO(mr, rate, mr.getQuarter().getId());
                 }).toList();
-    }
-
-    // ========== DTO converter ==========
-
-    private MeterReadingDTO toDTO(MeterReading mr, BigDecimal rate) {
-        return MeterReadingDTO.builder()
-                .id(mr.getId())
-                .unitId(mr.getUnit().getId())
-                .unitNumber(mr.getUnit().getUnitNumber())
-                .blockName(mr.getUnit().getBlock().getBlockName())
-                .ownerName(mr.getUnit().getOwnerName())
-                .quarterId(mr.getQuarter().getId())
-                .quarterLabel(mr.getQuarter().getLabel())
-                .previousReading(mr.getPreviousReading())
-                .currentReading(mr.getCurrentReading())
-                .unitsConsumed(mr.getUnitsConsumed())
-                .ratePerUnit(rate)
-                .estimatedAmount(rate.multiply(BigDecimal.valueOf(mr.getUnitsConsumed())))
-                .readingDate(mr.getReadingDate())
-                .hasReading(true)
-                .locked(mr.isLocked())
-                .build();
     }
 }

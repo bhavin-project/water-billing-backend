@@ -25,7 +25,12 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
            "ORDER BY p.paymentDate DESC")
     List<Payment> findByUnitIdWithDetails(@Param("unitId") Long unitId);
 
-    @Query("SELECT COALESCE(MAX(CAST(SUBSTRING(p.receiptNumber, 5) AS integer)),0) FROM Payment p " +
-           "WHERE p.receiptNumber LIKE :prefix%")
-    Integer findMaxReceiptNumber(@Param("prefix") String prefix);
+    // FIXED: bigint instead of integer, Long instead of Integer
+//     @Query(value = "SELECT COALESCE(MAX(CAST(SUBSTRING(receipt_number FROM 5) AS bigint)), 0) FROM payments WHERE receipt_number LIKE :prefix", nativeQuery = true)
+//     Long findMaxReceiptNumber(@Param("prefix") String prefix);
+
+@Query(value = "SELECT COALESCE(MAX(CAST(SUBSTRING(receipt_number FROM 11) AS bigint)), 0) " +
+                   "FROM payments WHERE receipt_number LIKE CONCAT(:prefix, '%')", nativeQuery = true)
+    Long findMaxReceiptNumber(@Param("prefix") String prefix);
+
 }

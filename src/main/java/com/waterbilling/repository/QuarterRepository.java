@@ -11,4 +11,5 @@ public interface QuarterRepository extends JpaRepository<Quarter, Long> {
     Optional<Quarter> findByYearAndQuarterNumber(Integer year, Integer quarterNumber);
     List<Quarter> findAllByOrderByYearDescQuarterNumberDesc();
     List<Quarter> findByClosedFalse();
+
 }

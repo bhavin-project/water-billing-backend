@@ -2,6 +2,7 @@ package com.waterbilling.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -32,9 +33,13 @@ public class MeterReading {
     @Column(nullable = false)
     private Double unitsConsumed;
 
+    // Stores previous pending balance (auto-calculated or manually overridden)
+    @Column(precision = 10, scale = 2)
+    private BigDecimal previousPending;
+
     private LocalDate readingDate;
 
-    private boolean locked = false; // once bill generated, lock reading
+    private boolean locked = false;
 
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

@@ -1,5 +1,6 @@
 package com.waterbilling.entity;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.waterbilling.enums.PaymentMode;
 import jakarta.persistence.*;
 import lombok.*;
@@ -22,7 +23,8 @@ public class Payment {
     @JoinColumn(name = "bill_id", nullable = false)
     private Bill bill;
 
-    @Column(nullable = false, precision = 10, scale = 2)
+    @Column(name = "amount_paid",nullable = false, precision = 10, scale = 2)
+     @JsonProperty("amount") // Maps frontend "amount" field to this DB column
     private BigDecimal amountPaid;
 
     @Enumerated(EnumType.STRING)

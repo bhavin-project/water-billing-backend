@@ -13,4 +13,11 @@ public class ReadingFormDataDTO {
     private int totalUnits;
     private int readingsEntered;
     private int readingsPending;
+    private int lockedCount;
+    private int unlockedCount;
+    private BigDecimal totalPreviousPending;
+    private BigDecimal totalEstimatedBill;
+    private BigDecimal totalPaid;
+    private BigDecimal totalBalance;
+    private boolean billsGenerated;
 }

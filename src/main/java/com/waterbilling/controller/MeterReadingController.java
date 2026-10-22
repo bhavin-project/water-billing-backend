@@ -17,10 +17,9 @@ public class MeterReadingController {
 
     private final MeterReadingService meterReadingService;
 
-    // ===== Quarter endpoints =====
-
     @GetMapping("/quarters")
     public ResponseEntity<List<Quarter>> getAllQuarters() {
+        System.out.printf("Hello--", System.err);
         return ResponseEntity.ok(meterReadingService.getAllQuarters());
     }
 
@@ -31,8 +30,6 @@ public class MeterReadingController {
         return ResponseEntity.ok(quarter);
     }
 
-    // ===== Get form data with auto-populated previous readings =====
-
     @GetMapping("/form-data/{quarterId}")
     public ResponseEntity<ReadingFormDataDTO> getReadingFormData(
             @PathVariable Long quarterId,
@@ -40,45 +37,39 @@ public class MeterReadingController {
         return ResponseEntity.ok(meterReadingService.getReadingFormData(quarterId, blockId));
     }
 
-    // ===== Save single reading (only current reading entered manually) =====
-
     @PostMapping("/save")
     public ResponseEntity<MeterReadingDTO> saveSingleReading(@RequestBody ReadingEntryDTO dto) {
         return ResponseEntity.ok(meterReadingService.saveSingleReading(dto));
     }
-
-    // ===== Save all readings at once =====
 
     @PostMapping("/save-all")
     public ResponseEntity<Map<String, Object>> saveBulkReadings(@RequestBody BulkReadingEntryDTO dto) {
         List<MeterReadingDTO> saved = meterReadingService.saveBulkReadings(dto);
         return ResponseEntity.ok(Map.of(
                 "message", saved.size() + " readings saved successfully",
-                "count", saved.size(),
-                "readings", saved
+                "count", saved.size()
         ));
     }
 
-    // ===== View readings =====
+    // ===== UNLOCK reading for editing =====
+    @PutMapping("/{readingId}/unlock")
+    public ResponseEntity<MeterReadingDTO> unlockReading(@PathVariable Long readingId) {
+        return ResponseEntity.ok(meterReadingService.unlockReading(readingId));
+    }
+
+    // ===== LOCK reading after editing =====
+    @PutMapping("/{readingId}/lock")
+    public ResponseEntity<MeterReadingDTO> lockReading(@PathVariable Long readingId) {
+        return ResponseEntity.ok(meterReadingService.lockReading(readingId));
+    }
 
     @GetMapping("/quarter/{quarterId}")
     public ResponseEntity<List<MeterReadingDTO>> getReadingsByQuarter(@PathVariable Long quarterId) {
         return ResponseEntity.ok(meterReadingService.getReadingsByQuarter(quarterId));
     }
 
-    @GetMapping("/quarter/{quarterId}/block/{blockId}")
-    public ResponseEntity<List<MeterReadingDTO>> getReadingsByQuarterAndBlock(
-            @PathVariable Long quarterId, @PathVariable Long blockId) {
-        return ResponseEntity.ok(meterReadingService.getReadingsByQuarterAndBlock(quarterId, blockId));
-    }
-
     @GetMapping("/unit/{unitId}")
     public ResponseEntity<List<MeterReadingDTO>> getReadingsByUnit(@PathVariable Long unitId) {
         return ResponseEntity.ok(meterReadingService.getReadingsByUnit(unitId));
-    }
-
-    @GetMapping("/unit/{unitId}/last-reading")
-    public ResponseEntity<Double> getLastReading(@PathVariable Long unitId) {
-        return ResponseEntity.ok(meterReadingService.getLastCurrentReading(unitId));
     }
 }
