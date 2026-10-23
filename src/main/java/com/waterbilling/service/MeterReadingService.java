@@ -23,7 +23,7 @@ public class MeterReadingService {
     private final RateConfigService rateConfigService;
     private final BillRepository billRepository;
 
-    private static final Double INITIAL_METER_READING = 100.0;
+    private static final Double INITIAL_METER_READING = 0.0;
 
     public Quarter getOrCreateQuarter(Integer year, Integer quarterNumber) {
         return quarterRepository.findByYearAndQuarterNumber(year, quarterNumber)
@@ -169,6 +169,8 @@ public class MeterReadingService {
                 .filter(bal -> bal.compareTo(BigDecimal.ZERO) > 0)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
+
+    
 
     public Double getLastCurrentReading(Long unitId) {
         return meterReadingRepository.findLatestByUnitId(unitId)

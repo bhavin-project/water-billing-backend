@@ -44,8 +44,10 @@ public class BillService {
                     reading.getUnit().getId(), quarterId);
 
             if (existingOpt.isPresent()) {
+                System.out.println("inif");
                 bills.add(existingOpt.get());
             } else {
+                System.out.println("inelse");
                 bills.add(createOrUpdateBill(existingOpt.orElse(new Bill()), reading, quarter, ratePerUnit));
             }
         }
@@ -79,15 +81,18 @@ public class BillService {
 
     private Bill createOrUpdateBill(Bill bill, MeterReading reading, Quarter quarter, BigDecimal ratePerUnit) {
         BigDecimal totalAmount = ratePerUnit.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
-
+System.out.println("BillHello");
         // Use custom previousPending if user edited it, otherwise calculate from previous quarters
         BigDecimal previousBalance = (reading.getPreviousPending() != null)
                 ? reading.getPreviousPending()
                 : calculatePreviousBalance(reading.getUnit().getId(), quarter.getId());
 
         BigDecimal netAmount = totalAmount.add(previousBalance);
+        System.out.println("netAmount--"+netAmount);
         BigDecimal amountPaid = (bill.getAmountPaid() != null) ? bill.getAmountPaid() : BigDecimal.ZERO;
+        System.out.println("amountPaid--" + amountPaid);
         BigDecimal balanceAmount = netAmount.subtract(amountPaid);
+        System.out.println("balanceAmount--"+balanceAmount);
 
         if (bill.getId() == null) {
             bill.setBillNumber("BILL-" + quarter.getYear() + "Q" + quarter.getQuarterNumber()

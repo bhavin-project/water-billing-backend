@@ -48,4 +48,12 @@ public interface BillRepository extends JpaRepository<Bill, Long> {
 
     @Query("SELECT COALESCE(SUM(b.amountPaid),0) FROM Bill b WHERE b.quarter.id = :quarterId")
     Double sumAmountPaidByQuarterId(@Param("quarterId") Long quarterId);
+
+    // Fetch the most recent prior bill for a unit (excluding current quarter)
+    @Query(value = "SELECT * FROM bills b " +
+                   "WHERE b.unit_id = :unitId AND b.quarter_id <> :quarterId " +
+                   "ORDER BY b.id DESC LIMIT 1", nativeQuery = true)
+    Optional<Bill> findTopByUnitIdAndQuarterIdNotOrderByIdDesc(@Param("unitId") Long unitId, 
+                                                               @Param("quarterId") Long quarterId);
+
 }
