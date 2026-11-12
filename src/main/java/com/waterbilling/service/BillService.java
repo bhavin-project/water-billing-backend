@@ -44,10 +44,8 @@ public class BillService {
                     reading.getUnit().getId(), quarterId);
 
             if (existingOpt.isPresent()) {
-                System.out.println("inif");
                 bills.add(existingOpt.get());
             } else {
-                System.out.println("inelse");
                 bills.add(createOrUpdateBill(existingOpt.orElse(new Bill()), reading, quarter, ratePerUnit));
             }
         }
@@ -80,19 +78,19 @@ public class BillService {
     }
 
     private Bill createOrUpdateBill(Bill bill, MeterReading reading, Quarter quarter, BigDecimal ratePerUnit) {
-        BigDecimal totalAmount = ratePerUnit.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
-System.out.println("BillHello");
+        BigDecimal totalAmt = ratePerUnit.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
         // Use custom previousPending if user edited it, otherwise calculate from previous quarters
         BigDecimal previousBalance = (reading.getPreviousPending() != null)
                 ? reading.getPreviousPending()
                 : calculatePreviousBalance(reading.getUnit().getId(), quarter.getId());
 
-        BigDecimal netAmount = totalAmount.add(previousBalance);
-        System.out.println("netAmount--"+netAmount);
+        BigDecimal netAmount = totalAmt.add(previousBalance);
+        BigDecimal totalAmount = netAmount;
+        // System.out.println("netAmount--"+netAmount);
         BigDecimal amountPaid = (bill.getAmountPaid() != null) ? bill.getAmountPaid() : BigDecimal.ZERO;
-        System.out.println("amountPaid--" + amountPaid);
+        // System.out.println("amountPaid--" + amountPaid);
         BigDecimal balanceAmount = netAmount.subtract(amountPaid);
-        System.out.println("balanceAmount--"+balanceAmount);
+        // System.out.println("balanceAmount--"+balanceAmount);
 
         if (bill.getId() == null) {
             bill.setBillNumber("BILL-" + quarter.getYear() + "Q" + quarter.getQuarterNumber()
@@ -116,8 +114,10 @@ System.out.println("BillHello");
         if (amountPaid.compareTo(BigDecimal.ZERO) == 0) {
             bill.setStatus(BillStatus.GENERATED);
         } else if (amountPaid.compareTo(netAmount) >= 0) {
+            System.out.println("inelse if");
             bill.setStatus(amountPaid.compareTo(netAmount) > 0 ? BillStatus.OVERPAID : BillStatus.PAID);
         } else {
+            System.out.println("inelse");
             bill.setStatus(BillStatus.PARTIALLY_PAID);
         }
 

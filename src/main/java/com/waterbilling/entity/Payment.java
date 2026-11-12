@@ -1,5 +1,6 @@
 package com.waterbilling.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.waterbilling.enums.PaymentMode;
 import jakarta.persistence.*;
@@ -21,6 +22,7 @@ public class Payment {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "bill_id", nullable = false)
+    @JsonIgnoreProperties({"payments", "unit", "quarter", "hibernateLazyInitializer", "handler"})
     private Bill bill;
 
     @Column(name = "amount_paid",nullable = false, precision = 10, scale = 2)
@@ -30,6 +32,11 @@ public class Payment {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private PaymentMode paymentMode;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "unit_id")
+    @JsonIgnoreProperties({"payments", "bills", "readings", "hibernateLazyInitializer", "handler"})
+    private Unit unit;
 
     private String transactionNumber;
 

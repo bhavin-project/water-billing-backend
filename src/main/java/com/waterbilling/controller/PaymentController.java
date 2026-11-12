@@ -57,7 +57,6 @@ public class PaymentController {
 
      @PostMapping("/bill/{billId}")
     public ResponseEntity<Payment> recordPayment(@PathVariable Long billId, @RequestBody Payment payment) {
-        System.out.println("HEllo from bill");
         return ResponseEntity.ok(paymentService.savePayment(payment, billId));
     }
 

@@ -178,7 +178,20 @@ public class PaymentService {
             // Update total paid on Bill
             BigDecimal existingPaid = bill.getAmountPaid() != null ? bill.getAmountPaid() : BigDecimal.ZERO;
             BigDecimal payAmount = saved.getAmountPaid() != null ? saved.getAmountPaid() : BigDecimal.ZERO;
+            System.out.println("Existing Paid: " + existingPaid + ", New Payment: " + payAmount);
             bill.setAmountPaid(existingPaid.add(payAmount));
+            bill.setBalanceAmount(bill.getTotalAmount().subtract(existingPaid.add(payAmount)));
+
+            if (existingPaid.add(payAmount).compareTo(bill.getNetAmount()) >= 0) {
+            System.out.println("inelse if");
+            bill.setStatus(bill.getAmountPaid().compareTo(bill.getNetAmount()) > 0 ? BillStatus.OVERPAID : BillStatus.PAID);
+            } 
+            else {
+            System.out.println("inelse");
+            bill.setStatus(BillStatus.PARTIALLY_PAID);
+            }
+
+
             billRepository.save(bill);
 
             savedPayments.add(saved);

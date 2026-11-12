@@ -47,6 +47,7 @@ public class MeterReadingService {
     }
 
     public ReadingFormDataDTO getReadingFormData(Long quarterId, Long blockId) {
+        System.out.println("Fetching reading form data for quarterId: " + quarterId + ", blockId: " + blockId);
         Quarter quarter = quarterRepository.findById(quarterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Quarter not found"));
 
@@ -70,6 +71,7 @@ public class MeterReadingService {
         BigDecimal sumBalance = BigDecimal.ZERO;
 
         for (Unit unit : units) {
+            System.out.println("Processing unit: " + unit.getUnitNumber() + " (ID: " + unit.getId() + ")");
             MeterReadingDTO dto = new MeterReadingDTO();
             dto.setUnitId(unit.getId());
             dto.setUnitNumber(unit.getUnitNumber());
@@ -86,8 +88,10 @@ public class MeterReadingService {
             BigDecimal previousPending;
             if (existing != null && existing.getPreviousPending() != null) {
                 previousPending = existing.getPreviousPending();
+                System.out.println("previousPending for unit " + unit.getUnitNumber() + ": " + previousPending);
             } else {
                 previousPending = calculatePreviousPending(unit.getId(), quarterId);
+                System.out.println("Calculated previousPending for unit " + unit.getUnitNumber() + ": " + previousPending);
             }
             dto.setPreviousPending(previousPending);
             sumPreviousPending = sumPreviousPending.add(previousPending);
@@ -166,7 +170,7 @@ public class MeterReadingService {
         return allBills.stream()
                 .filter(b -> b.getQuarter() != null && !b.getQuarter().getId().equals(currentQuarterId))
                 .map(b -> b.getBalanceAmount() != null ? b.getBalanceAmount() : BigDecimal.ZERO)
-                .filter(bal -> bal.compareTo(BigDecimal.ZERO) > 0)
+                // .filter(bal -> bal.compareTo(BigDecimal.ZERO) > 0)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 

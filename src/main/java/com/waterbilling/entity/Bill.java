@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.waterbilling.enums.BillStatus;
 
 import jakarta.persistence.CascadeType;
@@ -44,10 +45,12 @@ public class Bill {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "unit_id", nullable = false)
+    @JsonIgnoreProperties({"bills", "readings", "payments", "hibernateLazyInitializer", "handler"})
     private Unit unit;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "quarter_id", nullable = false)
+    @JsonIgnoreProperties({"bills", "readings", "hibernateLazyInitializer", "handler"})
     private Quarter quarter;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -63,7 +66,7 @@ public class Bill {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal totalAmount;
 
-    @Column(precision = 10, scale = 2)
+    @Column(name = "previous_balance", precision = 10, scale = 2)
     private BigDecimal previousBalance; // carry forward from previous quarter
 
     @Column(nullable = false, precision = 10, scale = 2)
@@ -83,6 +86,7 @@ public class Bill {
     private LocalDate dueDate;
 
     @OneToMany(mappedBy = "bill", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+     @JsonIgnoreProperties({"bill", "hibernateLazyInitializer", "handler"})
     private List<Payment> payments;
 
     private LocalDateTime createdAt;

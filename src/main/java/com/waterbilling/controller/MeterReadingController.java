@@ -19,7 +19,6 @@ public class MeterReadingController {
 
     @GetMapping("/quarters")
     public ResponseEntity<List<Quarter>> getAllQuarters() {
-        System.out.printf("Hello--", System.err);
         return ResponseEntity.ok(meterReadingService.getAllQuarters());
     }
 
@@ -34,6 +33,7 @@ public class MeterReadingController {
     public ResponseEntity<ReadingFormDataDTO> getReadingFormData(
             @PathVariable Long quarterId,
             @RequestParam(required = false) Long blockId) {
+                System.out.println("quarterId: " + quarterId + ", blockId: " + blockId);
         return ResponseEntity.ok(meterReadingService.getReadingFormData(quarterId, blockId));
     }
 

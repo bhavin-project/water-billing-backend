@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
-@Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
+@Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder @ToString 
 public class BillDTO {
     private Long id;
     private String billNumber;
@@ -29,4 +29,7 @@ public class BillDTO {
     private LocalDate billDate;
     private LocalDate dueDate;
     private List<PaymentDTO> payments;
+
+    
+
 }

@@ -27,7 +27,7 @@ public class BillController {
     }
 
     // ===== REGENERATE BILLS (after editing readings) =====
-    @PutMapping("/regenerate/{quarterId}")
+    @PostMapping("/regenerate/{quarterId}")
     public ResponseEntity<Map<String, Object>> regenerateBills(@PathVariable Long quarterId) {
         var bills = billService.regenerateBillsForQuarter(quarterId);
         return ResponseEntity.ok(Map.of(
@@ -37,9 +37,14 @@ public class BillController {
     }
 
     @GetMapping("/quarter/{quarterId}")
-    public ResponseEntity<List<BillDTO>> getBillsByQuarter(@PathVariable Long quarterId) {
-        return ResponseEntity.ok(billService.getBillsByQuarter(quarterId));
-    }
+public ResponseEntity<List<BillDTO>> getBillsByQuarter(@PathVariable Long quarterId) {
+    List<BillDTO> bills = billService.getBillsByQuarter(quarterId);
+    
+    // Print the response to the console
+    
+    return ResponseEntity.ok(bills);
+}
+
 
     @GetMapping("/quarter/{quarterId}/block/{blockId}")
     public ResponseEntity<List<BillDTO>> getBillsByQuarterAndBlock(

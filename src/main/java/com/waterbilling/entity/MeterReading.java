@@ -6,6 +6,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 @Entity
 @Table(name = "meter_readings", uniqueConstraints = {
     @UniqueConstraint(columnNames = {"unit_id", "quarter_id"})
@@ -18,10 +20,12 @@ public class MeterReading {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "unit_id", nullable = false)
+    @JsonIgnoreProperties({"readings", "bills", "hibernateLazyInitializer", "handler"})
     private Unit unit;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "quarter_id", nullable = false)
+    @JsonIgnoreProperties({"readings", "bills", "hibernateLazyInitializer", "handler"})
     private Quarter quarter;
 
     @Column(nullable = false)
