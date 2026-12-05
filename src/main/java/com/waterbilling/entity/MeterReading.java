@@ -48,6 +48,18 @@ public class MeterReading {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
+    @Column(name = "meter_replaced")
+private Boolean meterReplaced = false;
+
+@Column(name = "old_meter_final_reading")
+private BigDecimal oldMeterFinalReading;
+
+public Boolean getMeterReplaced() { return meterReplaced; }
+public void setMeterReplaced(Boolean meterReplaced) { this.meterReplaced = meterReplaced; }
+
+public BigDecimal getOldMeterFinalReading() { return oldMeterFinalReading; }
+public void setOldMeterFinalReading(BigDecimal oldMeterFinalReading) { this.oldMeterFinalReading = oldMeterFinalReading; }
+
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();

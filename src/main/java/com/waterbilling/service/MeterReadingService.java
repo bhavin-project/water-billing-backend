@@ -105,6 +105,9 @@ public class MeterReadingService {
                 dto.setLocked(existing.isLocked());
                 dto.setHasReading(true);
 
+                // 👇 ADD THIS LINE:
+    dto.setMeterReplaced(Boolean.TRUE.equals(existing.getMeterReplaced()));
+
                 BigDecimal estimated = currentRate.multiply(BigDecimal.valueOf(existing.getUnitsConsumed()));
                 dto.setEstimatedBill(estimated);
                 sumEstimatedBill = sumEstimatedBill.add(estimated);
@@ -116,6 +119,7 @@ public class MeterReadingService {
                 dto.setEstimatedBill(BigDecimal.ZERO);
                 dto.setLocked(false);
                 dto.setHasReading(false);
+                dto.setMeterReplaced(false);
             }
 
             if (existingBill != null) {
@@ -182,7 +186,7 @@ public class MeterReadingService {
                 .orElse(INITIAL_METER_READING);
     }
 
-    @Transactional
+    /*@Transactional
     public MeterReadingDTO saveSingleReading(ReadingEntryDTO dto) {
         Unit unit = unitRepository.findById(dto.getUnitId())
                 .orElseThrow(() -> new ResourceNotFoundException("Unit not found: " + dto.getUnitId()));
@@ -227,6 +231,70 @@ public class MeterReadingService {
             reading.setReadingDate(LocalDate.now());
         }
 
+        reading.calculateUnits();
+        reading.setLocked(true);
+        reading = meterReadingRepository.save(reading);
+
+        BigDecimal rate = rateConfigService.getRateForDate(quarter.getStartDate());
+        return buildFullDTO(reading, rate, quarter.getId());
+    } */
+
+            @Transactional
+    public MeterReadingDTO saveSingleReading(ReadingEntryDTO dto) {
+        Unit unit = unitRepository.findById(dto.getUnitId())
+                .orElseThrow(() -> new ResourceNotFoundException("Unit not found: " + dto.getUnitId()));
+
+        Quarter quarter = quarterRepository.findById(dto.getQuarterId())
+                .orElseThrow(() -> new ResourceNotFoundException("Quarter not found: " + dto.getQuarterId()));
+
+        Optional<MeterReading> existingOpt = meterReadingRepository
+                .findByUnitIdAndQuarterId(unit.getId(), quarter.getId());
+
+        // 1. Fetch previous reading from DB
+        Double previousReadingFromDb;
+        if (existingOpt.isPresent()) {
+            previousReadingFromDb = existingOpt.get().getPreviousReading();
+        } else {
+            previousReadingFromDb = getLastCurrentReadingBeforeQuarter(unit.getId(), quarter);
+        }
+
+        // 2. Check if meter was replaced with a new one
+        boolean isReplaced = Boolean.TRUE.equals(dto.getMeterReplaced());
+
+        // If replaced, new meter baseline starts at 0.0
+        Double effectivePreviousReading = isReplaced ? 0.0 : (previousReadingFromDb != null ? previousReadingFromDb : 0.0);
+        Double currentReading = dto.getCurrentReading() != null ? dto.getCurrentReading() : effectivePreviousReading;
+
+        // 3. Validation: Only enforce (current >= previous) if meter was NOT replaced
+        if (!isReplaced && currentReading < effectivePreviousReading) {
+            throw new IllegalArgumentException(
+                    "Current reading (" + currentReading +
+                    ") cannot be less than previous reading (" + effectivePreviousReading +
+                    ") for unit " + unit.getUnitNumber());
+        }
+
+        // 4. Save/Update reading
+        MeterReading reading;
+        if (existingOpt.isPresent()) {
+            reading = existingOpt.get();
+            reading.setPreviousReading(effectivePreviousReading);
+            reading.setCurrentReading(currentReading);
+            reading.setMeterReplaced(isReplaced);
+            if (dto.getPreviousPending() != null) {
+                reading.setPreviousPending(dto.getPreviousPending());
+            }
+        } else {
+            reading = new MeterReading();
+            reading.setUnit(unit);
+            reading.setQuarter(quarter);
+            reading.setPreviousReading(effectivePreviousReading);
+            reading.setCurrentReading(currentReading);
+            reading.setMeterReplaced(isReplaced);
+            reading.setPreviousPending(dto.getPreviousPending() != null ? dto.getPreviousPending() : BigDecimal.ZERO);
+            reading.setReadingDate(LocalDate.now());
+        }
+
+        // 5. This calculates units: (currentReading - effectivePreviousReading)
         reading.calculateUnits();
         reading.setLocked(true);
         reading = meterReadingRepository.save(reading);

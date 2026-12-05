@@ -9,4 +9,5 @@ public class ReadingEntryDTO {
     private Long quarterId;
     private Double currentReading;
     private BigDecimal previousPending; // Editable previous pending amount
+    private Boolean meterReplaced = false;
 }

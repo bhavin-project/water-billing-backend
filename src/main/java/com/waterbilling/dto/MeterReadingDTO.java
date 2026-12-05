@@ -38,4 +38,13 @@ public class MeterReadingDTO {
     private LocalDate readingDate;
     private boolean locked;
     private boolean hasReading;
+
+    private Boolean meterReplaced = false;
+private BigDecimal oldMeterFinalReading;
+
+public Boolean getMeterReplaced() { return meterReplaced; }
+public void setMeterReplaced(Boolean meterReplaced) { this.meterReplaced = meterReplaced; }
+
+public BigDecimal getOldMeterFinalReading() { return oldMeterFinalReading; }
+public void setOldMeterFinalReading(BigDecimal oldMeterFinalReading) { this.oldMeterFinalReading = oldMeterFinalReading; }
 }
