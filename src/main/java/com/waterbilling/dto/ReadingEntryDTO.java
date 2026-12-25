@@ -10,4 +10,7 @@ public class ReadingEntryDTO {
     private Double currentReading;
     private BigDecimal previousPending; // Editable previous pending amount
     private Boolean meterReplaced = false;
+    private Boolean meterFaulty = false;
+private BigDecimal fixedAmount;
+
 }

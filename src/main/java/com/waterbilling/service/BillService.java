@@ -77,8 +77,14 @@ public class BillService {
         return updatedBills;
     }
 
-    private Bill createOrUpdateBill(Bill bill, MeterReading reading, Quarter quarter, BigDecimal ratePerUnit) {
-        BigDecimal totalAmt = ratePerUnit.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
+        private Bill createOrUpdateBill(Bill bill, MeterReading reading, Quarter quarter, BigDecimal ratePerUnit) {
+        BigDecimal totalAmt;
+        if (Boolean.TRUE.equals(reading.getMeterFaulty())) {
+            totalAmt = reading.getFixedAmount() != null ? reading.getFixedAmount() : BigDecimal.ZERO;
+        } else {
+            totalAmt = ratePerUnit.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
+        }
+
         // Use custom previousPending if user edited it, otherwise calculate from previous quarters
         BigDecimal previousBalance = (reading.getPreviousPending() != null)
                 ? reading.getPreviousPending()
@@ -86,11 +92,8 @@ public class BillService {
 
         BigDecimal netAmount = totalAmt.add(previousBalance);
         BigDecimal totalAmount = netAmount;
-        // System.out.println("netAmount--"+netAmount);
         BigDecimal amountPaid = (bill.getAmountPaid() != null) ? bill.getAmountPaid() : BigDecimal.ZERO;
-        // System.out.println("amountPaid--" + amountPaid);
         BigDecimal balanceAmount = netAmount.subtract(amountPaid);
-        // System.out.println("balanceAmount--"+balanceAmount);
 
         if (bill.getId() == null) {
             bill.setBillNumber("BILL-" + quarter.getYear() + "Q" + quarter.getQuarterNumber()
@@ -114,10 +117,8 @@ public class BillService {
         if (amountPaid.compareTo(BigDecimal.ZERO) == 0) {
             bill.setStatus(BillStatus.GENERATED);
         } else if (amountPaid.compareTo(netAmount) >= 0) {
-            System.out.println("inelse if");
             bill.setStatus(amountPaid.compareTo(netAmount) > 0 ? BillStatus.OVERPAID : BillStatus.PAID);
         } else {
-            System.out.println("inelse");
             bill.setStatus(BillStatus.PARTIALLY_PAID);
         }
 
@@ -129,6 +130,7 @@ public class BillService {
 
         return savedBill;
     }
+
 
     private BigDecimal calculatePreviousBalance(Long unitId, Long currentQuarterId) {
         List<Bill> unpaidBills = billRepository.findUnpaidBillsByUnitId(unitId);

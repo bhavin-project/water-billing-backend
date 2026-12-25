@@ -104,13 +104,18 @@ public class MeterReadingService {
                 dto.setReadingDate(existing.getReadingDate());
                 dto.setLocked(existing.isLocked());
                 dto.setHasReading(true);
+                dto.setMeterReplaced(Boolean.TRUE.equals(existing.getMeterReplaced()));
+boolean isFaulty = Boolean.TRUE.equals(existing.getMeterFaulty());
+dto.setMeterFaulty(isFaulty);
+dto.setFixedAmount(existing.getFixedAmount());
 
-                // 👇 ADD THIS LINE:
-    dto.setMeterReplaced(Boolean.TRUE.equals(existing.getMeterReplaced()));
-
-                BigDecimal estimated = currentRate.multiply(BigDecimal.valueOf(existing.getUnitsConsumed()));
-                dto.setEstimatedBill(estimated);
-                sumEstimatedBill = sumEstimatedBill.add(estimated);
+              
+              
+BigDecimal estimated = isFaulty
+        ? (existing.getFixedAmount() != null ? existing.getFixedAmount() : BigDecimal.ZERO)
+        : currentRate.multiply(BigDecimal.valueOf(existing.getUnitsConsumed()));
+dto.setEstimatedBill(estimated);
+sumEstimatedBill = sumEstimatedBill.add(estimated);
             } else {
                 Double prevReading = getLastCurrentReading(unit.getId());
                 dto.setPreviousReading(prevReading);
@@ -120,6 +125,10 @@ public class MeterReadingService {
                 dto.setLocked(false);
                 dto.setHasReading(false);
                 dto.setMeterReplaced(false);
+                
+dto.setMeterFaulty(false);
+dto.setFixedAmount(BigDecimal.ZERO);
+
             }
 
             if (existingBill != null) {
@@ -239,7 +248,7 @@ public class MeterReadingService {
         return buildFullDTO(reading, rate, quarter.getId());
     } */
 
-            @Transactional
+        @Transactional
     public MeterReadingDTO saveSingleReading(ReadingEntryDTO dto) {
         Unit unit = unitRepository.findById(dto.getUnitId())
                 .orElseThrow(() -> new ResourceNotFoundException("Unit not found: " + dto.getUnitId()));
@@ -250,27 +259,34 @@ public class MeterReadingService {
         Optional<MeterReading> existingOpt = meterReadingRepository
                 .findByUnitIdAndQuarterId(unit.getId(), quarter.getId());
 
-        // 1. Fetch previous reading from DB
+        // 1. Check flags
+        boolean isReplaced = Boolean.TRUE.equals(dto.getMeterReplaced());
+        boolean isFaulty = Boolean.TRUE.equals(dto.getMeterFaulty());
+
+        // 2. Fetch baseline previous reading from DB
         Double previousReadingFromDb;
-        if (existingOpt.isPresent()) {
+        if (existingOpt.isPresent() && !Boolean.TRUE.equals(existingOpt.get().getMeterReplaced())) {
             previousReadingFromDb = existingOpt.get().getPreviousReading();
         } else {
+            // Pulls actual prior quarter's reading (also restores it if "New Meter" was unchecked on edit)
             previousReadingFromDb = getLastCurrentReadingBeforeQuarter(unit.getId(), quarter);
         }
-
-        // 2. Check if meter was replaced with a new one
-        boolean isReplaced = Boolean.TRUE.equals(dto.getMeterReplaced());
 
         // If replaced, new meter baseline starts at 0.0
         Double effectivePreviousReading = isReplaced ? 0.0 : (previousReadingFromDb != null ? previousReadingFromDb : 0.0);
         Double currentReading = dto.getCurrentReading() != null ? dto.getCurrentReading() : effectivePreviousReading;
 
-        // 3. Validation: Only enforce (current >= previous) if meter was NOT replaced
-        if (!isReplaced && currentReading < effectivePreviousReading) {
+        // 3. Validation: Bypass reading comparison if meter is replaced OR faulty
+        if (!isReplaced && !isFaulty && currentReading < effectivePreviousReading) {
             throw new IllegalArgumentException(
                     "Current reading (" + currentReading +
                     ") cannot be less than previous reading (" + effectivePreviousReading +
                     ") for unit " + unit.getUnitNumber());
+        }
+
+        if (isFaulty && (dto.getFixedAmount() == null || dto.getFixedAmount().compareTo(BigDecimal.ZERO) < 0)) {
+            throw new IllegalArgumentException(
+                    "Please enter a valid fixed amount for faulty meter on unit " + unit.getUnitNumber());
         }
 
         // 4. Save/Update reading
@@ -280,6 +296,8 @@ public class MeterReadingService {
             reading.setPreviousReading(effectivePreviousReading);
             reading.setCurrentReading(currentReading);
             reading.setMeterReplaced(isReplaced);
+            reading.setMeterFaulty(isFaulty);
+            reading.setFixedAmount(isFaulty ? dto.getFixedAmount() : null);
             if (dto.getPreviousPending() != null) {
                 reading.setPreviousPending(dto.getPreviousPending());
             }
@@ -290,11 +308,13 @@ public class MeterReadingService {
             reading.setPreviousReading(effectivePreviousReading);
             reading.setCurrentReading(currentReading);
             reading.setMeterReplaced(isReplaced);
+            reading.setMeterFaulty(isFaulty);
+            reading.setFixedAmount(isFaulty ? dto.getFixedAmount() : null);
             reading.setPreviousPending(dto.getPreviousPending() != null ? dto.getPreviousPending() : BigDecimal.ZERO);
             reading.setReadingDate(LocalDate.now());
         }
 
-        // 5. This calculates units: (currentReading - effectivePreviousReading)
+        // 5. Calculates units (sets to 0.0 automatically if meterFaulty is true)
         reading.calculateUnits();
         reading.setLocked(true);
         reading = meterReadingRepository.save(reading);
@@ -302,6 +322,7 @@ public class MeterReadingService {
         BigDecimal rate = rateConfigService.getRateForDate(quarter.getStartDate());
         return buildFullDTO(reading, rate, quarter.getId());
     }
+
 
     @Transactional
     public List<MeterReadingDTO> saveBulkReadings(BulkReadingEntryDTO dto) {
@@ -367,8 +388,14 @@ public class MeterReadingService {
                 .orElse(INITIAL_METER_READING);
     }
 
-    private MeterReadingDTO buildFullDTO(MeterReading reading, BigDecimal rate, Long quarterId) {
-        BigDecimal estimated = rate.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
+        private MeterReadingDTO buildFullDTO(MeterReading reading, BigDecimal rate, Long quarterId) {
+        boolean isFaulty = Boolean.TRUE.equals(reading.getMeterFaulty());
+        boolean isReplaced = Boolean.TRUE.equals(reading.getMeterReplaced());
+
+        BigDecimal estimated = isFaulty
+                ? (reading.getFixedAmount() != null ? reading.getFixedAmount() : BigDecimal.ZERO)
+                : rate.multiply(BigDecimal.valueOf(reading.getUnitsConsumed()));
+
         BigDecimal previousPending = reading.getPreviousPending() != null
                 ? reading.getPreviousPending()
                 : calculatePreviousPending(reading.getUnit().getId(), quarterId);
@@ -395,6 +422,9 @@ public class MeterReadingService {
                 .readingDate(reading.getReadingDate())
                 .locked(reading.isLocked())
                 .hasReading(true)
+                .meterReplaced(isReplaced)
+                .meterFaulty(isFaulty)
+                .fixedAmount(reading.getFixedAmount())
                 .build();
 
         Optional<Bill> billOpt = billRepository.findByUnitIdAndQuarterId(
@@ -411,6 +441,7 @@ public class MeterReadingService {
 
         return dto;
     }
+
 
     public List<MeterReadingDTO> getReadingsByQuarter(Long quarterId) {
         BigDecimal rate = BigDecimal.ZERO;

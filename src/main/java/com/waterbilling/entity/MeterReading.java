@@ -54,6 +54,12 @@ private Boolean meterReplaced = false;
 @Column(name = "old_meter_final_reading")
 private BigDecimal oldMeterFinalReading;
 
+@Column(name = "meter_faulty")
+private Boolean meterFaulty = false;
+
+@Column(name = "fixed_amount", precision = 10, scale = 2)
+private BigDecimal fixedAmount;
+
 public Boolean getMeterReplaced() { return meterReplaced; }
 public void setMeterReplaced(Boolean meterReplaced) { this.meterReplaced = meterReplaced; }
 
@@ -73,10 +79,15 @@ public void setOldMeterFinalReading(BigDecimal oldMeterFinalReading) { this.oldM
         calculateUnits();
     }
 
-    public void calculateUnits() {
-        if (currentReading != null && previousReading != null) {
-            this.unitsConsumed = currentReading - previousReading;
-            if (this.unitsConsumed < 0) this.unitsConsumed = 0.0;
-        }
+   // Update calculateUnits() method:
+public void calculateUnits() {
+    if (Boolean.TRUE.equals(this.meterFaulty)) {
+        this.unitsConsumed = 0.0;
+        return;
     }
+    if (currentReading != null && previousReading != null) {
+        this.unitsConsumed = currentReading - previousReading;
+        if (this.unitsConsumed < 0) this.unitsConsumed = 0.0;
+    }
+}
 }

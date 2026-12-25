@@ -41,10 +41,19 @@ public class MeterReadingDTO {
 
     private Boolean meterReplaced = false;
 private BigDecimal oldMeterFinalReading;
+private Boolean meterFaulty = false;
+private BigDecimal fixedAmount;
+
 
 public Boolean getMeterReplaced() { return meterReplaced; }
 public void setMeterReplaced(Boolean meterReplaced) { this.meterReplaced = meterReplaced; }
 
 public BigDecimal getOldMeterFinalReading() { return oldMeterFinalReading; }
 public void setOldMeterFinalReading(BigDecimal oldMeterFinalReading) { this.oldMeterFinalReading = oldMeterFinalReading; }
+
+public Boolean getMeterFaulty() { return meterFaulty; }
+public void setMeterFaulty(Boolean meterFaulty) { this.meterFaulty = meterFaulty; }
+
+public BigDecimal getFixedAmount() { return fixedAmount; }
+public void setFixedAmount(BigDecimal fixedAmount) { this.fixedAmount = fixedAmount; }
 }
